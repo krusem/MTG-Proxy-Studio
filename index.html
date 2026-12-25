@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MTG Proxy Studio — Zero-Backend Printable PDF Generator</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- jsPDF via CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
+          colors: {
+            obsidian: '#0b0e14',
+            slatecard: '#131823',
+            slateborder: '#232c3d',
+            amberforge: '#f59e0b',
+            indigomana: '#6366f1',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      background-color: #0b0e14;
+      color: #e2e8f0;
+      font-family: 'Inter', sans-serif;
+    }
+    /* Custom scrollbar for horizontal printing strips */
+    .print-strip::-webkit-scrollbar {
+      height: 8px;
+    }
+    .print-strip::-webkit-scrollbar-track {
+      background: #0f141e;
+      border-radius: 9999px;
+    }
+    .print-strip::-webkit-scrollbar-thumb {
+      background: #2d3a50;
+      border-radius: 9999px;
+    }
+    .print-strip::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+    .selected-glow {
+      box-shadow: 0 0 0 2px #f59e0b, 0 0 18px rgba(245, 158, 11, 0.45);
+    }
+    .card-aspect {
+      aspect-ratio: 63 / 88;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+
+  <!-- Toast / Message Container (no alert() or confirm()) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Header -->
+  <header class="sticky top-0 z-30 border-b border-slateborder bg-obsidian/90 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 via-orange-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
+          <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <rect x="4" y="3" width="16" height="18" rx="2.5"></rect>
+            <path d="M8 8h8M8 12h8M8 16h5"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">MTG Proxy Studio</h1>
+          <p class="text-xs text-slate-400">Client-side Scryfall art picker &amp; 3×3 US Letter PDF builder</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3 flex-wrap">
+        <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slatecard border border-slateborder text-xs text-slate-300">
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <span><strong id="header-card-count" class="text-white">0</strong> cards</span>
+          <span class="text-slate-600">•</span>
+          <span><strong id="header-page-count" class="text-white">0</strong> page(s)</span>
+        </div>
+        <button
+          id="generate-pdf-btn"
+          disabled
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:from-amber-400 hover:to-orange-400 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-lg shadow-amber-500/20 cursor-pointer"
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"></path>
+          </svg>
+          <span>Generate PDF</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+    <!-- Left Sidebar: Input & Print Options -->
+    <aside class="lg:col-span-4 flex flex-col gap-5">
+      <div class="bg-slatecard border border-slateborder rounded-2xl p-5 shadow-xl">
+        <div class="flex items-center justify-between mb-3">
+          <label for="decklist-input" class="text-sm font-semibold text-white">Card List</label>
+          <button
+            id="load-example-btn"
+            type="button"
+            class="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition cursor-pointer px-2 py-1 rounded-lg hover:bg-indigo-500/10"
+          >
+            Load Example List
+          </button>
+        </div>
+        <p class="text-xs text-slate-400 mb-3">
+          One card per line. Optional quantities like <code class="text-amber-300 bg-obsidian px-1 py-0.5 rounded">4 Lightning Bolt</code> or <code class="text-amber-300 bg-obsidian px-1 py-0.5 rounded">2x Sol Ring</code>.
+        </p>
+        <textarea
+          id="decklist-input"
+          rows="9"
+          placeholder="1 Sol Ring&#10;2 Lightning Bolt&#10;1 Counterspell&#10;1 Cultivate&#10;1 Delver of Secrets"
+          class="w-full rounded-xl bg-obsidian border border-slateborder focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none p-3.5 text-sm text-slate-100 placeholder-slate-500 font-mono leading-relaxed resize-y transition"
+        ></textarea>
+
+        <div class="mt-4 flex flex-wrap gap-2">
+          <button
+            id="fetch-cards-btn"
+            type="button"
+            class="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm transition shadow-lg shadow-indigo-600/20 cursor-pointer"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="M21 21l-4.35-4.35"></path>
+            </svg>
+            Fetch Printings
+          </button>
+          <button
+            id="clear-all-btn"
+            type="button"
+            class="px-3.5 py-2.5 rounded-xl bg-obsidian hover:bg-slate-800 border border-slateborder text-slate-300 text-sm font-medium transition cursor-pointer"
+            title="Clear list and cards"
+          >
+            Clear
+          </button>
+        </div>
+
+        <!-- Fetch Progress Bar -->
+        <div id="fetch-progress-wrap" class="hidden mt-4 pt-4 border-t border-slateborder">
+          <div class="flex items-center justify-between text-xs mb-1.5">
+            <span id="fetch-status-text" class="text-slate-300 truncate pr-2">Querying Scryfall...</span>
+            <span id="fetch-percent-text" class="text-amber-400 font-semibold tabular-nums">0%</span>
+          </div>
+          <div class="w-full h-2 bg-obsidian rounded-full overflow-hidden border border-slateborder">
+            <div id="fetch-progress-bar" class="h-full bg-gradient-to-r from-indigo-500 to-amber-500 transition-all duration-200" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PDF & Print Settings Card -->
+      <div class="bg-slatecard border border-slateborder rounded-2xl p-5 shadow-xl space-y-4">
+        <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+          <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path>
+          </svg>
+          PDF &amp; Print Settings
+        </h2>
+
+        <label class="flex items-start gap-3 cursor-pointer select-none group">
+          <input id="cut-lines-toggle" type="checkbox" checked class="mt-0.5 w-4 h-4 rounded accent-amber-500 cursor-pointer" />
+          <span class="text-xs leading-snug">
+            <span class="text-slate-200 font-medium group-hover:text-white">Include light gray cut lines</span>
+            <span class="block text-slate-400">Draws thin 0.5pt borders around every card for easy trimming.</span>
+          </span>
+        </label>
+
+        <label class="flex items-start gap-3 cursor-pointer select-none group">
+          <input id="include-back-face-toggle" type="checkbox" class="mt-0.5 w-4 h-4 rounded accent-amber-500 cursor-pointer" />
+          <span class="text-xs leading-snug">
+            <span class="text-slate-200 font-medium group-hover:text-white">Include back faces of DFCs</span>
+            <span class="block text-slate-400">Adds the reverse face of double-faced cards as an extra card in the PDF.</span>
+          </span>
+        </label>
+
+        <div class="pt-3 border-t border-slateborder text-xs text-slate-400 space-y-1.5">
+          <div class="flex justify-between">
+            <span>Paper Size</span>
+            <span class="text-slate-200 font-medium">US Letter (8.5″ × 11″)</span>
+          </div>
+          <div class="flex justify-between">
+            <span>Card Dimensions</span>
+            <span class="text-slate-200 font-medium">2.5″ × 3.5″ (Exact MTG)</span>
+          </div>
+          <div class="flex justify-between">
+            <span>Grid Layout</span>
+            <span class="text-slate-200 font-medium">3 × 3 (9 cards / page)</span>
+          </div>
+          <div class="flex justify-between">
+            <span>Page Margins</span>
+            <span class="text-slate-200 font-medium">0.5″ L/R • 0.25″ T/B</span>
+          </div>
+        </div>
+
+        <!-- Printing Reminder Banner -->
+        <div class="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 flex gap-2.5">
+          <svg class="w-4 h-4 text-amber-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"></path>
+          </svg>
+          <p class="text-[11px] leading-relaxed text-amber-200/90">
+            <strong>Printing tip:</strong> Print at <strong>100% / Actual Size</strong> (disable <em>Fit to Page</em> / <em>Shrink to Fit</em>).
+          </p>
+        </div>
+
+        <!-- PDF Generation Progress -->
+        <div id="pdf-progress-wrap" class="hidden pt-2">
+          <div class="flex items-center justify-between text-xs mb-1.5">
+            <span id="pdf-status-text" class="text-slate-300">Building PDF...</span>
+            <span id="pdf-percent-text" class="text-amber-400 font-semibold tabular-nums">0%</span>
+          </div>
+          <div class="w-full h-2 bg-obsidian rounded-full overflow-hidden border border-slateborder">
+            <div id="pdf-progress-bar" class="h-full bg-gradient-to-r from-amber-500 to-orange-400 transition-all duration-150" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Area: Visual Art Picker -->
+    <section class="lg:col-span-8 flex flex-col gap-5">
+      <!-- Summary Bar (mobile-friendly) -->
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-slatecard/60 border border-slateborder rounded-2xl px-4 py-3">
+        <div class="text-sm text-slate-300">
+          <span class="font-semibold text-white">Selected Deck:</span>
+          <span id="summary-text" class="ml-1">0 cards • 0 PDF page(s)</span>
+        </div>
+        <div class="text-xs text-slate-400">
+          Click any thumbnail below to switch artwork
+        </div>
+      </div>
+
+      <!-- Not Found Warnings -->
+      <div id="not-found-container" class="hidden bg-rose-500/10 border border-rose-500/30 rounded-2xl p-4">
+        <div class="flex items-center gap-2 text-rose-300 text-sm font-semibold mb-2">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="M12 8v4m0 4h.01"></path>
+          </svg>
+          Cards Not Found
+        </div>
+        <div id="not-found-list" class="flex flex-wrap gap-2"></div>
+      </div>
+
+      <!-- Empty State -->
+      <div id="empty-state" class="bg-slatecard border border-dashed border-slateborder rounded-2xl p-10 sm:p-14 text-center flex flex-col items-center justify-center">
+        <div class="w-16 h-16 rounded-2xl bg-obsidian border border-slateborder flex items-center justify-center mb-4 text-slate-500">
+          <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+            <rect x="3" y="4" width="13" height="17" rx="2"></rect>
+            <path d="M8 2h11a2 2 0 012 2v14"></path>
+          </svg>
+        </div>
+        <h3 class="text-base font-semibold text-white mb-1">No cards loaded yet</h3>
+        <p class="text-sm text-slate-400 max-w-md mb-5">
+          Paste your card list on the left and click <strong class="text-slate-200">Fetch Printings</strong> to browse every Scryfall artwork and build a ready-to-print 3×3 PDF.
+        </p>
+        <button
+          id="empty-load-example-btn"
+          type="button"
+          class="px-4 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 text-sm font-medium transition cursor-pointer"
+        >
+          Try Example List
+        </button>
+      </div>
+
+      <!-- Card Sections List -->
+      <div id="cards-container" class="flex flex-col gap-5"></div>
+    </section>
+  </main>
+
+  <footer class="mt-10 border-t border-slateborder py-5 text-center text-xs text-slate-500 px-4">
+    Card images &amp; data provided by the <a href="https://scryfall.com/docs/api" target="_blank" rel="noopener" class="text-indigo-400 hover:underline">Scryfall API</a>. Runs 100% locally in your browser — no backend required.
+  </footer>
+
+  <script>
+    // =========================================================================
+    // Constants & Application State
+    // =========================================================================
+    const SCRYFALL_DELAY_MS = 110; // Respect Scryfall rate limits (50-100ms+)
+    const CARD_WIDTH_IN = 2.5;
+    const CARD_HEIGHT_IN = 3.5;
+    const PAGE_WIDTH_IN = 8.5;
+    const PAGE_HEIGHT_IN = 11.0;
+    const COLS = 3;
+    const ROWS = 3;
+    const CARDS_PER_PAGE = COLS * ROWS;
+    const MARGIN_X_IN = (PAGE_WIDTH_IN - COLS * CARD_WIDTH_IN) / 2; // 0.5 in
+    const MARGIN_Y_IN = (PAGE_HEIGHT_IN - ROWS * CARD_HEIGHT_IN) / 2; // 0.25 in
+
+    const EXAMPLE_LIST = [
+      '1 Sol Ring',
+      '2 Lightning Bolt',
+      '1 Counterspell',
+      '1 Cultivate',
+      '1 Delver of Secrets'
+    ].join('\n');
+
+    /**
+     * State shape for each card entry:
+     * {
+     *   id: string,
+     *   queryName: string,
+     *   displayName: string,
+     *   qty: number,
+     *   printings: Array<{
+     *     id: string,
+     *     set: string,
+     *     setName: string,
+     *     collectorNumber: string,
+     *     releasedAt: string,
+     *     thumbUrl: string,
+     *     pdfUrl: string,
+     *     backPdfUrl: string | null,
+     *     backThumbUrl: string | null,
+     *     isDfc: boolean
+     *   }>,
+     *   selectedPrintingId: string
+     * }
+     */
+    const state = {
+      cards: [],
+      notFound: [],
+      isFetching: false,
+      isBuildingPdf: false,
+    };
+
+    // DOM References
+    const decklistInput = document.getElementById('decklist-input');
+    const loadExampleBtn = document.getElementById('load-example-btn');
+    const emptyLoadExampleBtn = document.getElementById('empty-load-example-btn');
+    const fetchCardsBtn = document.getElementById('fetch-cards-btn');
+    const clearAllBtn = document.getElementById('clear-all-btn');
+    const generatePdfBtn = document.getElementById('generate-pdf-btn');
+    const cutLinesToggle = document.getElementById('cut-lines-toggle');
+    const includeBackFaceToggle = document.getElementById('include-back-face-toggle');
+
+    const fetchProgressWrap = document.getElementById('fetch-progress-wrap');
+    const fetchStatusText = document.getElementById('fetch-status-text');
+    const fetchPercentText = document.getElementById('fetch-percent-text');
+    const fetchProgressBar = document.getElementById('fetch-progress-bar');
+
+    const pdfProgressWrap = document.getElementById('pdf-progress-wrap');
+    const pdfStatusText = document.getElementById('pdf-status-text');
+    const pdfPercentText = document.getElementById('pdf-percent-text');
+    const pdfProgressBar = document.getElementById('pdf-progress-bar');
+
+    const notFoundContainer = document.getElementById('not-found-container');
+    const notFoundList = document.getElementById('not-found-list');
+    const emptyState = document.getElementById('empty-state');
+    const cardsContainer = document.getElementById('cards-container');
+    const summaryText = document.getElementById('summary-text');
+    const headerCardCount = document.getElementById('header-card-count');
+    const headerPageCount = document.getElementById('header-page-count');
+    const toastContainer = document.getElementById('toast-container');
+
+    // =========================================================================
+    // Helpers
+    // =========================================================================
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    function showToast(message, type = 'info') {
+      const colors = {
+        info: 'bg-slatecard border-slateborder text-slate-100',
+        success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100',
+        error: 'bg-rose-950/95 border-rose-500/40 text-rose-100',
+        warn: 'bg-amber-950/95 border-amber-500/40 text-amber-100',
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto border rounded-xl px-4 py-3 text-xs font-medium shadow-2xl transition-all duration-300 ${colors[type] || colors.info}`;
+      el.textContent = message;
+      toastContainer.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(8px)';
+        setTimeout(() => el.remove(), 300);
+      }, 3800);
+    }
+
+    /**
+     * Parse lines like "4 Lightning Bolt", "2x Sol Ring", or "Black Lotus".
+     * Combines duplicate card names (case-insensitive) by summing quantities.
+     */
+    function parseDecklist(rawText) {
+      const lines = rawText.split(/\r?\n/);
+      const map = new Map();
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+
+        let qty = 1;
+        let name = line;
+        const match = line.match(/^(\d+)\s*[xX]?\s+(.+)$/);
+        if (match) {
+          qty = Math.max(1, parseInt(match[1], 10));
+          name = match[2].trim();
+        }
+        if (!name) continue;
+
+        const key = name.toLowerCase();
+        if (map.has(key)) {
+          map.get(key).qty += qty;
+        } else {
+          map.set(key, { name, qty });
+        }
+      }
+
+      return Array.from(map.values());
+    }
+
+    /**
+     * Extract image URLs for single-faced and double-faced cards.
+     */
+    function extractPrinting(card) {
+      let thumbUrl = null;
+      let pdfUrl = null;
+      let backThumbUrl = null;
+      let backPdfUrl = null;
+      let isDfc = false;
+
+      if (card.image_uris) {
+        thumbUrl = card.image_uris.small || card.image_uris.normal;
+        pdfUrl = card.image_uris.png || card.image_uris.large || card.image_uris.normal;
+      } else if (Array.isArray(card.card_faces) && card.card_faces.length > 0) {
+        const front = card.card_faces[0];
+        if (front && front.image_uris) {
+          thumbUrl = front.image_uris.small || front.image_uris.normal;
+          pdfUrl = front.image_uris.png || front.image_uris.large || front.image_uris.normal;
+        }
+        if (card.card_faces[1] && card.card_faces[1].image_uris) {
+          isDfc = true;
+          backThumbUrl = card.card_faces[1].image_uris.small || card.card_faces[1].image_uris.normal;
+          backPdfUrl = card.card_faces[1].image_uris.png || card.card_faces[1].image_uris.large || card.card_faces[1].image_uris.normal;
+        }
+      }
+
+      if (!thumbUrl || !pdfUrl) return null;
+
+      return {
+        id: card.id,
+        set: (card.set || '').toUpperCase(),
+        setName: card.set_name || 'Unknown Set',
+        collectorNumber: card.collector_number || '?',
+        releasedAt: card.released_at || '',
+        year: card.released_at ? card.released_at.slice(0, 4) : '????',
+        thumbUrl,
+        pdfUrl,
+        backThumbUrl,
+        backPdfUrl,
+        isDfc,
+      };
+    }
+
+    /**
+     * Compute total PDF card slots accounting for quantities and optional DFC back faces.
+     */
+    function getTotalPdfSlots() {
+      const includeBack = includeBackFaceToggle.checked;
+      let total = 0;
+      for (const card of state.cards) {
+        const selected = card.printings.find((p) => p.id === card.selectedPrintingId);
+        if (!selected) continue;
+        const faces = includeBack && selected.isDfc && selected.backPdfUrl ? 2 : 1;
+        total += card.qty * faces;
+      }
+      return total;
+    }
+
+    function updateSummary() {
+      const totalSlots = getTotalPdfSlots();
+      const pages = totalSlots === 0 ? 0 : Math.ceil(totalSlots / CARDS_PER_PAGE);
+      headerCardCount.textContent = String(totalSlots);
+      headerPageCount.textContent = String(pages);
+      summaryText.textContent = `${totalSlots} card${totalSlots === 1 ? '' : 's'} • ${pages} PDF page${pages === 1 ? '' : 's'}`;
+      generatePdfBtn.disabled = totalSlots === 0 || state.isFetching || state.isBuildingPdf;
+    }
+
+    // =========================================================================
+    // Scryfall Fetching
+    // =========================================================================
+    async function fetchCardPrintings(cardName) {
+      const encoded = encodeURIComponent(`!"${cardName}"`);
+      const url = `https://api.scryfall.com/cards/search?q=${encoded}&unique=prints&order=released&dir=desc`;
+      const resp = await fetch(url);
+      if (resp.status === 404) return { found: false, data: [] };
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const json = await resp.json();
+      return { found: true, data: json.data || [] };
+    }
+
+    async function handleFetchCards() {
+      const parsed = parseDecklist(decklistInput.value);
+      if (parsed.length === 0) {
+        showToast('Paste at least one card name first.', 'warn');
+        return;
+      }
+
+      state.isFetching = true;
+      state.cards = [];
+      state.notFound = [];
+      render();
+      fetchCardsBtn.disabled = true;
+      fetchProgressWrap.classList.remove('hidden');
+
+      for (let i = 0; i < parsed.length; i++) {
+        const entry = parsed[i];
+        const pct = Math.round(((i) / parsed.length) * 100);
+        fetchStatusText.textContent = `Fetching (${i + 1}/${parsed.length}): ${entry.name}`;
+        fetchPercentText.textContent = `${pct}%`;
+        fetchProgressBar.style.width = `${pct}%`;
+
+        try {
+          const result = await fetchCardPrintings(entry.name);
+          if (!result.found || result.data.length === 0) {
+            state.notFound.push(entry.name);
+          } else {
+            const printings = result.data.map(extractPrinting).filter(Boolean);
+            if (printings.length === 0) {
+              state.notFound.push(entry.name);
+            } else {
+              state.cards.push({
+                id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
+                queryName: entry.name,
+                displayName: result.data[0].name || entry.name,
+                qty: entry.qty,
+                printings,
+                selectedPrintingId: printings[0].id,
+              });
+            }
+          }
+        } catch (err) {
+          console.error(`Failed to fetch ${entry.name}:`, err);
+          state.notFound.push(entry.name);
+          showToast(`Error fetching "${entry.name}": ${err.message}`, 'error');
+        }
+
+        if (i < parsed.length - 1) {
+          await sleep(SCRYFALL_DELAY_MS);
+        }
+      }
+
+      fetchStatusText.textContent = `Complete! Loaded ${state.cards.length} card(s).`;
+      fetchPercentText.textContent = '100%';
+      fetchProgressBar.style.width = '100%';
+      state.isFetching = false;
+      fetchCardsBtn.disabled = false;
+      render();
+
+      if (state.cards.length > 0) {
+        showToast(`Loaded ${state.cards.length} card(s) from Scryfall.`, 'success');
+      }
+      setTimeout(() => {
+        if (!state.isFetching) fetchProgressWrap.classList.add('hidden');
+      }, 1800);
+    }
+
+    // =========================================================================
+    // Rendering
+    // =========================================================================
+    function render() {
+      updateSummary();
+
+      // Not found warnings
+      if (state.notFound.length > 0) {
+        notFoundContainer.classList.remove('hidden');
+        notFoundList.innerHTML = '';
+        for (const name of state.notFound) {
+          const badge = document.createElement('span');
+          badge.className = 'inline-flex items-center px-2.5 py-1 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs font-medium';
+          badge.textContent = name;
+          notFoundList.appendChild(badge);
+        }
+      } else {
+        notFoundContainer.classList.add('hidden');
+      }
+
+      // Empty state vs card list
+      if (state.cards.length === 0) {
+        emptyState.classList.remove('hidden');
+        cardsContainer.innerHTML = '';
+        return;
+      }
+      emptyState.classList.add('hidden');
+
+      cardsContainer.innerHTML = '';
+      for (const card of state.cards) {
+        const selected = card.printings.find((p) => p.id === card.selectedPrintingId) || card.printings[0];
+
+        const section = document.createElement('article');
+        section.className = 'bg-slatecard border border-slateborder rounded-2xl p-4 sm:p-5 shadow-lg';
+
+        // Header row
+        const header = document.createElement('div');
+        header.className = 'flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-slateborder/80';
+
+        const titleBlock = document.createElement('div');
+        titleBlock.className = 'min-w-0';
+        const h3 = document.createElement('h3');
+        h3.className = 'text-base font-bold text-white flex items-center gap-2 flex-wrap';
+        h3.textContent = card.displayName;
+        if (selected.isDfc) {
+          const dfcBadge = document.createElement('span');
+          dfcBadge.className = 'text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold';
+          dfcBadge.textContent = 'DFC';
+          h3.appendChild(dfcBadge);
+        }
+        const sub = document.createElement('p');
+        sub.className = 'text-xs text-slate-400 mt-0.5';
+        sub.textContent = `Selected: ${selected.setName} (${selected.set} #${selected.collectorNumber}) • ${selected.year} • ${card.printings.length} print${card.printings.length === 1 ? '' : 's'}`;
+        titleBlock.appendChild(h3);
+        titleBlock.appendChild(sub);
+
+        const controls = document.createElement('div');
+        controls.className = 'flex items-center gap-2';
+
+        // Qty stepper
+        const stepper = document.createElement('div');
+        stepper.className = 'inline-flex items-center rounded-xl bg-obsidian border border-slateborder overflow-hidden';
+
+        const minusBtn = document.createElement('button');
+        minusBtn.type = 'button';
+        minusBtn.className = 'px-2.5 py-1.5 text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer text-sm font-bold';
+        minusBtn.textContent = '−';
+        minusBtn.onclick = () => {
+          card.qty = Math.max(1, card.qty - 1);
+          render();
+        };
+
+        const qtyInput = document.createElement('input');
+        qtyInput.type = 'number';
+        qtyInput.min = '1';
+        qtyInput.max = '99';
+        qtyInput.value = card.qty;
+        qtyInput.className = 'w-11 text-center bg-transparent text-white text-sm font-semibold outline-none tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
+        qtyInput.onchange = () => {
+          const val = parseInt(qtyInput.value, 10);
+          card.qty = Number.isFinite(val) && val > 0 ? Math.min(99, val) : 1;
+          render();
+        };
+
+        const plusBtn = document.createElement('button');
+        plusBtn.type = 'button';
+        plusBtn.className = 'px-2.5 py-1.5 text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer text-sm font-bold';
+        plusBtn.textContent = '+';
+        plusBtn.onclick = () => {
+          card.qty = Math.min(99, card.qty + 1);
+          render();
+        };
+
+        stepper.append(minusBtn, qtyInput, plusBtn);
+
+        // Remove button
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'p-2 rounded-xl bg-obsidian border border-slateborder text-slate-400 hover:text-rose-400 hover:border-rose-500/40 transition cursor-pointer';
+        removeBtn.title = 'Remove card';
+        removeBtn.innerHTML = `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"></path></svg>`;
+        removeBtn.onclick = () => {
+          state.cards = state.cards.filter((c) => c.id !== card.id);
+          render();
+        };
+
+        controls.append(stepper, removeBtn);
+        header.append(titleBlock, controls);
+
+        // Horizontally scrollable thumbnail strip
+        const strip = document.createElement('div');
+        strip.className = 'print-strip flex gap-3 overflow-x-auto pb-3 pt-1 px-1';
+
+        for (const p of card.printings) {
+          const isSelected = p.id === card.selectedPrintingId;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `group shrink-0 w-28 sm:w-32 text-left rounded-xl transition focus:outline-none cursor-pointer`;
+          btn.title = `${p.setName} (${p.set} #${p.collectorNumber}) - ${p.year}`;
+          btn.onclick = () => {
+            card.selectedPrintingId = p.id;
+            render();
+          };
+
+          const imgWrap = document.createElement('div');
+          imgWrap.className = `relative card-aspect rounded-lg overflow-hidden bg-obsidian transition-transform duration-150 group-hover:scale-[1.03] ${
+            isSelected ? 'selected-glow' : 'ring-1 ring-slateborder group-hover:ring-slate-500'
+          }`;
+
+          const img = document.createElement('img');
+          img.src = p.thumbUrl;
+          img.alt = `${card.displayName} - ${p.setName}`;
+          img.loading = 'lazy';
+          img.className = 'w-full h-full object-cover';
+          imgWrap.appendChild(img);
+
+          if (isSelected) {
+            const check = document.createElement('div');
+            check.className = 'absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center shadow-md';
+            check.innerHTML = `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"></path></svg>`;
+            imgWrap.appendChild(check);
+          }
+
+          const meta = document.createElement('div');
+          meta.className = 'mt-1.5 px-0.5';
+          const setLine = document.createElement('div');
+          setLine.className = `text-[11px] font-semibold truncate ${isSelected ? 'text-amber-400' : 'text-slate-200'}`;
+          setLine.textContent = `${p.set} #${p.collectorNumber}`;
+          const nameLine = document.createElement('div');
+          nameLine.className = 'text-[10px] text-slate-400 truncate';
+          nameLine.textContent = `${p.year} • ${p.setName}`;
+          meta.append(setLine, nameLine);
+
+          btn.append(imgWrap, meta);
+          strip.appendChild(btn);
+        }
+
+        section.append(header, strip);
+        cardsContainer.appendChild(section);
+      }
+    }
+
+    // =========================================================================
+    // Client-Side PDF Generation (jsPDF)
+    // =========================================================================
+    async function fetchImageAsDataUrl(url) {
+      const resp = await fetch(url, { mode: 'cors' });
+      if (!resp.ok) throw new Error(`Image fetch failed (${resp.status})`);
+      const blob = await resp.blob();
+      return await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve({ dataUrl: reader.result, format: blob.type.includes('jpeg') ? 'JPEG' : 'PNG' });
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function handleGeneratePdf() {
+      if (state.isBuildingPdf || state.cards.length === 0) return;
+      const includeBack = includeBackFaceToggle.checked;
+      const drawCutLines = cutLinesToggle.checked;
+
+      // Expand card queue according to quantities and DFC toggle
+      const queue = [];
+      for (const card of state.cards) {
+        const selected = card.printings.find((p) => p.id === card.selectedPrintingId);
+        if (!selected) continue;
+        for (let q = 0; q < card.qty; q++) {
+          queue.push({ name: card.displayName, url: selected.pdfUrl });
+          if (includeBack && selected.isDfc && selected.backPdfUrl) {
+            queue.push({ name: `${card.displayName} (Back)`, url: selected.backPdfUrl });
+          }
+        }
+      }
+
+      if (queue.length === 0) return;
+
+      state.isBuildingPdf = true;
+      generatePdfBtn.disabled = true;
+      pdfProgressWrap.classList.remove('hidden');
+
+      try {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({
+          orientation: 'portrait',
+          unit: 'in',
+          format: 'letter',
+        });
+
+        // Cache fetched data URLs so duplicates (e.g. 4x Lightning Bolt) are only downloaded once
+        const imageCache = new Map();
+
+        for (let i = 0; i < queue.length; i++) {
+          const item = queue[i];
+          const pct = Math.round((i / queue.length) * 100);
+          pdfStatusText.textContent = `Embedding (${i + 1}/${queue.length}): ${item.name}`;
+          pdfPercentText.textContent = `${pct}%`;
+          pdfProgressBar.style.width = `${pct}%`;
+
+          let imgObj = imageCache.get(item.url);
+          if (!imgObj) {
+            imgObj = await fetchImageAsDataUrl(item.url);
+            imageCache.set(item.url, imgObj);
+            await sleep(50);
+          }
+
+          const slotOnPage = i % CARDS_PER_PAGE;
+          if (i > 0 && slotOnPage === 0) {
+            doc.addPage('letter', 'portrait');
+          }
+
+          const col = slotOnPage % COLS;
+          const row = Math.floor(slotOnPage / COLS);
+          const x = MARGIN_X_IN + col * CARD_WIDTH_IN;
+          const y = MARGIN_Y_IN + row * CARD_HEIGHT_IN;
+
+          doc.addImage(imgObj.dataUrl, imgObj.format, x, y, CARD_WIDTH_IN, CARD_HEIGHT_IN, undefined, 'FAST');
+
+          if (drawCutLines) {
+            doc.setDrawColor(180, 180, 180);
+            doc.setLineWidth(0.007); // ~0.5pt
+            doc.rect(x, y, CARD_WIDTH_IN, CARD_HEIGHT_IN);
+          }
+        }
+
+        pdfStatusText.textContent = 'Saving mtg_proxies.pdf...';
+        pdfPercentText.textContent = '100%';
+        pdfProgressBar.style.width = '100%';
+
+        doc.save('mtg_proxies.pdf');
+        showToast(`Downloaded mtg_proxies.pdf (${queue.length} cards). Print at 100% / Actual Size!`, 'success');
+      } catch (err) {
+        console.error('PDF generation failed:', err);
+        showToast(`PDF error: ${err.message}`, 'error');
+      } finally {
+        state.isBuildingPdf = false;
+        updateSummary();
+        setTimeout(() => {
+          if (!state.isBuildingPdf) pdfProgressWrap.classList.add('hidden');
+        }, 2000);
+      }
+    }
+
+    // =========================================================================
+    // Event Listeners
+    // =========================================================================
+    function loadExample() {
+      decklistInput.value = EXAMPLE_LIST;
+      showToast('Example list loaded. Click "Fetch Printings" to browse art.', 'info');
+    }
+
+    loadExampleBtn.addEventListener('click', loadExample);
+    emptyLoadExampleBtn.addEventListener('click', () => {
+      decklistInput.value = EXAMPLE_LIST;
+      handleFetchCards();
+    });
+    fetchCardsBtn.addEventListener('click', handleFetchCards);
+    clearAllBtn.addEventListener('click', () => {
+      decklistInput.value = '';
+      state.cards = [];
+      state.notFound = [];
+      render();
+    });
+    includeBackFaceToggle.addEventListener('change', updateSummary);
+    generatePdfBtn.addEventListener('click', handleGeneratePdf);
+
+    // Initial render
+    render();
+  </script>
+</body>
+</html>
