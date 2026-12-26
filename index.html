@@ -218,12 +218,12 @@
           </button>
         </div>
         <p class="text-xs text-slate-400 mb-3">
-          One card per line. Optional quantities like <code class="text-amber-300 bg-obsidian px-1 py-0.5 rounded">4 Lightning Bolt</code> or <code class="text-amber-300 bg-obsidian px-1 py-0.5 rounded">2x Sol Ring</code>.
+          One card per line. Supports quantities &amp; Moxfield format like <code class="text-amber-300 bg-obsidian px-1 py-0.5 rounded">1 Sol Ring (C19) 221</code> or <code class="text-amber-300 bg-obsidian px-1 py-0.5 rounded">4 Lightning Bolt</code>.
         </p>
         <textarea
           id="decklist-input"
           rows="9"
-          placeholder="1 Sol Ring&#10;2 Lightning Bolt&#10;1 Counterspell&#10;1 Cultivate&#10;1 Delver of Secrets"
+          placeholder="1 Sol Ring (C19) 221&#10;2 Lightning Bolt&#10;1 Counterspell&#10;1 Cultivate&#10;1 Delver of Secrets"
           class="w-full rounded-xl bg-obsidian border border-slateborder focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none p-3.5 text-sm text-slate-100 placeholder-slate-500 font-mono leading-relaxed resize-y transition"
         ></textarea>
 
@@ -494,20 +494,38 @@
       for (const raw of lines) {
         const line = raw.trim();
         if (!line || line.startsWith('#') || line.startsWith('//')) continue;
-        const match = line.match(/^(\d+)\s*[xX]?\s+(.+)$/);
+
+        // 1. Extract optional leading quantity (e.g., "1 ", "4x ")
         let qty = 1;
-        let name = line;
-        if (match) {
-          qty = Math.max(1, parseInt(match[1], 10));
-          name = match[2].trim();
+        let rest = line;
+        const qtyMatch = rest.match(/^(\d+)\s*[xX]?\s+(.+)$/);
+        if (qtyMatch) {
+          qty = Math.max(1, parseInt(qtyMatch[1], 10));
+          rest = qtyMatch[2].trim();
         }
+
+        // 2. Strip trailing Moxfield/Archidekt tags like *F*, *E*, (Foil), etc.
+        rest = rest.replace(/\s+\*[A-Z0-9]+\*$/i, '').trim();
+
+        // 3. Extract optional set code and collector number: "Sol Ring (C19) 221"
+        let name = rest;
+        let setCode = null;
+        let collectorNumber = null;
+        const moxMatch = rest.match(/^(.+?)\s+\(([A-Za-z0-9]+)\)(?:\s+([A-Za-z0-9★-]+))?$/);
+        if (moxMatch) {
+          name = moxMatch[1].trim();
+          setCode = moxMatch[2].toUpperCase();
+          collectorNumber = moxMatch[3] ? moxMatch[3].trim() : null;
+        }
+
         if (!name) continue;
-        const key = name.toLowerCase();
+        // Group identical card + printing together
+        const key = `${name.toLowerCase()}|${setCode || ''}|${collectorNumber || ''}`;
         if (seen.has(key)) {
           entries[seen.get(key)].qty += qty;
         } else {
           seen.set(key, entries.length);
-          entries.push({ name, qty });
+          entries.push({ name, qty, setCode, collectorNumber });
         }
       }
       return entries;
@@ -868,13 +886,26 @@
           if (!result) {
             state.notFound.push(entry.name);
           } else {
+            // Auto-select the exact printing if Moxfield set/collector number was provided
+            let defaultPrinting = result.printings[0];
+            if (entry.setCode) {
+              const exactMatch = result.printings.find(
+                (p) =>
+                  p.set === entry.setCode &&
+                  (!entry.collectorNumber || p.collectorNumber.toLowerCase() === entry.collectorNumber.toLowerCase())
+              );
+              const setMatch = result.printings.find((p) => p.set === entry.setCode);
+              if (exactMatch) defaultPrinting = exactMatch;
+              else if (setMatch) defaultPrinting = setMatch;
+            }
+
             state.cards.push({
               id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
               queryName: entry.name,
               displayName: result.displayName,
               qty: entry.qty,
               printings: result.printings,
-              selectedPrintingId: result.printings[0].id,
+              selectedPrintingId: defaultPrinting.id,
             });
           }
         } catch (err) {
