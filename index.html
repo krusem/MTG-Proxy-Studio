@@ -387,7 +387,8 @@
     // =========================================================================
     // Constants & Application State
     // =========================================================================
-    const SCRYFALL_DELAY_MS = 110; // Respect Scryfall rate limits (50-100ms+)
+    const SCRYFALL_DELAY_MS = 150; // Respect Scryfall rate limits comfortably
+    const IMAGE_DELAY_MS = 120; // Pace uncached image downloads for PDF building
     const CARD_WIDTH_IN = 2.5;
     const CARD_HEIGHT_IN = 3.5;
     const PAGE_WIDTH_IN = 8.5;
@@ -467,6 +468,27 @@
     // Helpers
     // =========================================================================
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    async function fetchWithRetry(url, options = {}, maxRetries = 4) {
+      let attempt = 0;
+      while (true) {
+        const res = await fetch(url, options);
+        if (res.status !== 429) return res;
+
+        attempt += 1;
+        if (attempt > maxRetries) {
+          throw new Error('Scryfall rate limit (429) exceeded after multiple retries.');
+        }
+
+        const retryAfter = res.headers.get('Retry-After');
+        const waitMs = retryAfter
+          ? Math.max(500, parseFloat(retryAfter) * 1000)
+          : Math.min(8000, 1000 * Math.pow(2, attempt - 1));
+
+        showToast(`Rate limited by Scryfall — retrying in ${(waitMs / 1000).toFixed(1)}s...`, 'warn');
+        await sleep(waitMs);
+      }
+    }
 
     function showToast(message, type = 'info') {
       const colors = {
@@ -584,7 +606,7 @@
     async function fetchCardPrintings(cardName) {
       const q = encodeURIComponent(`!"${cardName}"`);
       const url = `https://api.scryfall.com/cards/search?q=${q}&unique=prints&order=released&dir=desc`;
-      const res = await fetch(url);
+      const res = await fetchWithRetry(url);
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`Scryfall error ${res.status}`);
       const data = await res.json();
@@ -940,7 +962,7 @@
 
     async function fetchImageAsDataUrl(url) {
       if (imageCache.has(url)) return imageCache.get(url);
-      const res = await fetch(url, { mode: 'cors' });
+      const res = await fetchWithRetry(url, { mode: 'cors' });
       if (!res.ok) throw new Error(`Image download failed: ${res.status}`);
       const blob = await res.blob();
       const dataUrl = await new Promise((resolve, reject) => {
@@ -979,9 +1001,9 @@
           const selected = card.printings.find((p) => p.id === card.selectedPrintingId) || card.printings[0];
           for (let q = 0; q < card.qty; q++) {
             queue.push({ name: card.displayName, url: selected.pdfUrl });
-            if (includeBack && selected.isDfc && selected.backPdfUrl) {
-              queue.push({ name: `${card.displayName} (Back)`, url: selected.backPdfUrl });
-            }
+          // Small yield & gentle pacing so Scryfall doesn't rate-limit large decks
+          if (i < queue.length - 1 && !imageCache.has(queue[i + 1].url)) {
+            await sleep(IMAGE_DELAY_MS);
           }
         }
 
