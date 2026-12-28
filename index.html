@@ -1001,6 +1001,44 @@
           const selected = card.printings.find((p) => p.id === card.selectedPrintingId) || card.printings[0];
           for (let q = 0; q < card.qty; q++) {
             queue.push({ name: card.displayName, url: selected.pdfUrl });
+            if (includeBack && selected.isDfc && selected.backPdfUrl) {
+              queue.push({ name: `${card.displayName} (Back)`, url: selected.backPdfUrl });
+            }
+          }
+        }
+
+        const doc = new jsPDF({
+          orientation: 'portrait',
+          unit: 'in',
+          format: 'letter',
+        });
+
+        for (let i = 0; i < queue.length; i++) {
+          const item = queue[i];
+          const pct = Math.round(((i + 1) / queue.length) * 100);
+          pdfStatusText.textContent = `Embedding ${item.name} (${i + 1}/${queue.length})...`;
+          pdfPercentText.textContent = `${pct}%`;
+          pdfProgressBar.style.width = `${pct}%`;
+
+          const posOnPage = i % CARDS_PER_PAGE;
+          if (i > 0 && posOnPage === 0) {
+            doc.addPage('letter', 'portrait');
+          }
+
+          const col = posOnPage % COLS;
+          const row = Math.floor(posOnPage / COLS);
+          const x = MARGIN_X_IN + col * CARD_WIDTH_IN;
+          const y = MARGIN_Y_IN + row * CARD_HEIGHT_IN;
+
+          const dataUrl = await fetchImageAsDataUrl(item.url);
+          doc.addImage(dataUrl, 'PNG', x, y, CARD_WIDTH_IN, CARD_HEIGHT_IN, undefined, 'FAST');
+
+          if (drawCutLines) {
+            doc.setDrawColor(190, 190, 190);
+            doc.setLineWidth(0.007); // ~0.5pt
+            doc.rect(x, y, CARD_WIDTH_IN, CARD_HEIGHT_IN);
+          }
+
           // Small yield & gentle pacing so Scryfall doesn't rate-limit large decks
           if (i < queue.length - 1 && !imageCache.has(queue[i + 1].url)) {
             await sleep(IMAGE_DELAY_MS);
